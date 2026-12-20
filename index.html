@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="朝の問い">
+<title>朝の問い</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@500;900&family=Oswald:wght@600&display=swap">
+<style>
+:root{--bg:#fff;--ink:#141210;--mute:#6f6861;--line:#e7e1da;--sun:#f26a00;--sun-soft:#fff1e3;
+--display:"Noto Sans JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;--num:"Oswald","Arial Narrow",sans-serif;color-scheme:light}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--display);font-weight:500;line-height:1.5}
+button{font:inherit;color:inherit;cursor:pointer}
+.app{min-height:100%;max-width:520px;margin:0 auto;padding:20px 20px 28px;display:flex;flex-direction:column;gap:18px}
+.top{display:flex;justify-content:space-between;align-items:baseline;border-bottom:4px solid var(--sun);padding-bottom:8px}
+.top h1{font-size:20px;font-weight:900;letter-spacing:.04em}
+.top span{font-family:var(--num);font-size:20px;color:var(--sun)}
+.now{display:flex;flex-direction:column;gap:10px;padding-top:8px}
+.now h2{font-size:clamp(28px,8.5vw,42px);font-weight:900;line-height:1.25;min-height:2.5em}
+.now h2 u{text-decoration-color:var(--sun);text-decoration-thickness:6px;text-underline-offset:6px}
+#state{font-size:15px;font-weight:900;color:var(--sun);min-height:1.5em}
+#live{font-size:18px;min-height:3em;border-left:6px solid var(--sun);padding:6px 12px;background:var(--sun-soft);overflow-wrap:anywhere}
+#live:empty{background:none;border-left-color:var(--line)}
+.list{list-style:none;padding:0;display:flex;flex-direction:column;gap:8px}
+.list li{border-left:6px solid var(--line);padding:6px 12px;font-size:14px;color:var(--mute)}
+.list li b{display:block;color:var(--ink);font-weight:900}
+.list li span{overflow-wrap:anywhere}
+.list li.on{border-left-color:var(--sun)}
+.ctl{display:flex;flex-direction:column;gap:10px;margin-top:auto}
+#go{background:var(--sun);color:#fff;border:0;border-radius:10px;padding:20px;font-size:24px;font-weight:900;letter-spacing:.08em}
+#go:disabled{opacity:.5}
+.sub{display:flex;gap:8px}
+.sub button{flex:1;background:var(--bg);border:2px solid var(--ink);border-radius:10px;padding:10px 4px;font-size:15px;font-weight:900}
+.sub button[hidden]{display:none}
+#msg{font-size:13px;color:var(--mute);min-height:1.5em}
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="top"><h1>朝の問い</h1><span id="step">1 / 4</span></header>
+
+  <section class="now">
+    <h2 id="q">誰になる<u>必要がある</u>？</h2>
+    <p id="state">「開始する」を押すと、問いが流れます。</p>
+    <p id="live" aria-live="polite"></p>
+  </section>
+
+  <ol class="list" id="list">
+    <li><b>1. 誰になる必要がある？</b><span></span></li>
+    <li><b>2. それは自分由来か？ 本音では、どうしたい？</b><span></span></li>
+    <li><b>3. 絶対にうまくいくとしたら、何をやる？</b><span></span></li>
+    <li><b>4. で、今日何をやる？</b><span></span></li>
+  </ol>
+
+  <section class="ctl">
+    <button id="go">開始する</button>
+    <div class="sub">
+      <button id="skip" hidden>次の問いへ</button>
+      <button id="save" hidden>スプシに保存する</button>
+      <button id="stop" hidden>中止する</button>
+    </div>
+    <p id="msg"></p>
+  </section>
+</main>
+
+<form id="f" method="post" action="https://script.google.com/macros/s/AKfycbx6tISVBc_bDO7BfCgElE6ezObpmuErEfHfrISeElHGa3R4TFOLiHNpgm2DKIlvwRUHeQ/exec" hidden>
+  <input name="date"><input name="a1"><input name="a2"><input name="a3"><input name="a4">
+</form>
+<audio id="au" preload="auto" src="q1.mp3"></audio>
+
+<script>
+const QS=['誰になる<u>必要がある</u>？','それは<u>自分由来</u>か？<br>本音では、どうしたい？','<u>絶対にうまくいく</u>としたら、何をやる？','で、<u>今日</u>何をやる？'];
+const WAIT=40000;      // 話し始めるまで待つ時間
+const GRACE=2500;      // 話し終えたと判断する無音の長さ
+const CAP=120000;      // 1問あたりの上限
+const $=id=>document.getElementById(id), au=$('au');
+const today=new Date().toLocaleDateString('sv-SE'), KEY='asa-'+today;
+let i=0, ans=['','','',''], phase='idle', heard='', interim='', t0=0, last=0, tick=null, rec=null;
+try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(Array.isArray(d)&&d.length===4)ans=d.map(String)}catch(e){}
+
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function show(){
+  $('q').innerHTML=QS[Math.min(i,3)];$('step').textContent=(Math.min(i,3)+1)+' / 4';
+  document.querySelectorAll('#list li').forEach((li,k)=>{li.className=k===i&&phase!=='idle'&&phase!=='done'?'on':'';li.querySelector('span').textContent=ans[k]});
+  $('live').textContent=phase==='listen'?(heard+interim):'';
+  $('skip').hidden=phase!=='listen';$('stop').hidden=phase==='idle'||phase==='done';$('save').hidden=!ans.some(a=>a);
+  $('go').disabled=phase==='ask'||phase==='listen';
+  $('go').textContent=phase==='done'?'もう一度やる':'開始する';
+}
+function say(t){$('state').textContent=t}
+
+function makeRec(){
+  if(!SR)return null;
+  const r=new SR();r.lang='ja-JP';r.continuous=false;r.interimResults=true;
+  r.onresult=e=>{if(phase!=='listen')return;interim='';
+    for(let k=e.resultIndex;k<e.results.length;k++){const t=e.results[k][0].transcript;if(e.results[k].isFinal)heard+=t;else interim+=t}
+    last=Date.now();show()};
+  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){phase='idle';clearInterval(tick);
+      say('マイクが許可されていません。');$('msg').textContent='iPhoneの「設定」→「Safari」→「マイク」を「許可」にしてから、もう一度「開始する」を押してください。';show()}};
+  r.onend=()=>{if(phase==='listen'){heard+=interim;interim='';setTimeout(()=>{if(phase==='listen')startRec()},250)}};
+  return r;
+}
+function startRec(){try{rec.start()}catch(e){}}
+
+function ask(){
+  phase='ask';heard='';interim='';show();say('問いを聞く');
+  au.src='q'+(i+1)+'.mp3';au.onended=listen;
+  au.play().catch(()=>{phase='idle';say('音声を再生できませんでした。もう一度「開始する」を押してください。');show()});
+}
+function listen(){
+  phase='listen';t0=last=Date.now();say('聞いています。声に出して答えてください。');show();startRec();
+  clearInterval(tick);tick=setInterval(()=>{const n=Date.now(),got=(heard+interim).trim();
+    if(got&&n-last>GRACE)finish(); else if(!got&&n-t0>WAIT)finish(); else if(n-t0>CAP)finish()},300);
+}
+function finish(){
+  if(phase!=='listen')return;clearInterval(tick);
+  const text=(heard+interim).trim();phase='between';try{rec.abort()}catch(e){}
+  if(text)ans[i]=text;try{localStorage.setItem(KEY,JSON.stringify(ans))}catch(e){}
+  i++;if(i<4)setTimeout(ask,600);else done();
+}
+function done(){
+  phase='done';i=3;show();
+  if(ans.some(a=>a)){say('4問おわり。スプシに保存します。');setTimeout(send,1500)}
+  else say('答えを聞き取れませんでした。');
+}
+function send(){
+  const f=$('f');f.date.value=today;['a1','a2','a3','a4'].forEach((k,n)=>f[k].value=ans[n]);f.submit();
+}
+
+$('go').onclick=()=>{
+  $('msg').textContent='';
+  if(!SR){say('このブラウザは声の聞き取りに対応していません。');$('msg').textContent='iPhoneのSafariで開いてください。';return}
+  if(!rec)rec=makeRec();
+  i=0;ans=['','','',''];ask();
+};
+$('skip').onclick=finish;
+$('stop').onclick=()=>{clearInterval(tick);phase='idle';try{rec.abort()}catch(e){}au.pause();say('中止しました。');show()};
+$('save').onclick=send;
+show();
+</script>
+</body>
+</html>
