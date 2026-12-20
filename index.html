@@ -82,6 +82,7 @@ let i=0, ans=['','','',''], phase='idle', heard='', interim='', t0=0, last=0, ti
 try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(Array.isArray(d)&&d.length===4)ans=d.map(String)}catch(e){}
 
 if(location.hash==='#kakunin')ans=['保存の確認1','保存の確認2','保存の確認3','保存の確認4'];   // 保存経路の動作確認用
+let running=false;
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 function show(){
   $('q').innerHTML=QS[Math.min(i,3)];$('step').textContent=(Math.min(i,3)+1)+' / 4';
@@ -95,13 +96,15 @@ function say(t){$('state').textContent=t}
 
 function makeRec(){
   if(!SR)return null;
-  const r=new SR();r.lang='ja-JP';r.continuous=false;r.interimResults=true;
-  r.onresult=e=>{if(phase!=='listen')return;interim='';
-    for(let k=e.resultIndex;k<e.results.length;k++){const t=e.results[k][0].transcript;if(e.results[k].isFinal)heard+=t;else interim+=t}
-    last=Date.now();show()};
+  const r=new SR();r.lang='ja-JP';r.continuous=true;r.interimResults=true;
+  // 1回の聞き取りの中身を毎回ぜんぶ組み立て直す（途中で切れても、それまでの分は heard に確定済み）
+  r.onresult=e=>{if(phase!=='listen')return;let acc='';
+    for(let k=0;k<e.results.length;k++){const t=e.results[k][0].transcript;if(acc&&t.startsWith(acc))acc=t;else acc+=t}
+    interim=acc;last=Date.now();show()};
+  r.onstart=()=>{running=true};
   r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){phase='idle';clearInterval(tick);
       say('マイクが許可されていません。');$('msg').textContent='iPhoneの「設定」→「Safari」→「マイク」を「許可」にしてから、もう一度「開始する」を押してください。';show()}};
-  r.onend=()=>{if(phase==='listen'){heard+=interim;interim='';setTimeout(()=>{if(phase==='listen')startRec()},50)}};
+  r.onend=()=>{running=false;if(phase==='listen'){heard+=interim;interim='';setTimeout(()=>{if(phase==='listen')startRec()},50)}};
   return r;
 }
 function startRec(){try{rec.start()}catch(e){}}
@@ -113,7 +116,7 @@ function ask(){
 }
 function listen(){
   phase='listen';t0=last=Date.now();say('聞いています。話し終えたらボタンを押してください。');show();startRec();
-  clearInterval(tick);   // 自動では切り替えない。ボタンを押すまで聞き続ける
+  clearInterval(tick);tick=setInterval(()=>{if(phase==='listen'&&!running)startRec()},1000);   // 自動では切り替えない。聞き取りが止まっていたら起こし直す
 }
 function finish(){
   if(phase!=='listen')return;clearInterval(tick);
