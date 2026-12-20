@@ -82,6 +82,7 @@ const today=new Date().toLocaleDateString('sv-SE'), KEY='asa-'+today;
 let i=0, ans=['','','',''], phase='idle', heard='', interim='', t0=0, last=0, tick=null, rec=null;
 try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(Array.isArray(d)&&d.length===4)ans=d.map(String)}catch(e){}
 
+if(location.hash==='#kakunin')ans=['保存の確認1','保存の確認2','保存の確認3','保存の確認4'];   // 保存経路の動作確認用
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 function show(){
   $('q').innerHTML=QS[Math.min(i,3)];$('step').textContent=(Math.min(i,3)+1)+' / 4';
